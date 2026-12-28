@@ -130,8 +130,10 @@ Once the VPN check passes and there is an indexer, request a movie in Seerr (htt
 - **No connection from outside**: the computer must be on with Docker running, `--status` must show remote access as on, and the device must be signed in to the same Tailscale account with the app turned on. Slow video usually means the traffic goes through a relay: `docker compose exec tailscale tailscale --socket /tmp/tailscaled.sock status` shows this. Pick a lower quality in Jellyfin.
 - **The Kobo does not sync**: it must be on the home Wi-Fi, and the computer awake. If the home address changed, run `./setup.sh`, then `./setup.sh --kobo` with the Kobo plugged in.
 - **Borrowing with OverDrive fails on the Kobo**: tap Sync, then try again. `docker compose logs calibre-web` should not say "Failed to receive or parse response from Kobo's init endpoint" or that the fix for expired sign-ins was left out. If it still fails, sign in to OverDrive again on the Kobo.
+- **A film or show has the wrong language**: look at the release name in the app's History. If it gives a hint that `RELEASE_RULES` in `scripts/configure.py` misses, add it there and test names with `/api/v3/parse?title=`. Points of a new rule are not added to profiles that already have some: set them in the app too. Ask before replacing files.
 - **A book from Bindery does not show up in Calibre-Web**: `docker compose logs calibre-web`, and look in `books-ingest` in the settings folder. Files that could not be added go to `calibre-web/processed_books/failed`.
 - **Calibre-Web stays off**: `docker compose logs calibre-web`. It does not open without our logins.
+- **"Fetching additional data" and no subtitles at first**: Jellyfin is still getting them out of the file. The plugin Subtitle Extract does this every hour for new files, see Scheduled Tasks in Jellyfin's Dashboard. Wait a few minutes.
 - **Playback stutters while transcoding**: Docker Desktop cannot use the AMD or Intel GPU for this. Prefer clients that play the file directly.
 
 Do not delete `config/`, `data/` or `.env`, or run `docker compose down -v`, unless the user asks. They hold the library, watch history and keys.

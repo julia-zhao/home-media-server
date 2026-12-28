@@ -132,6 +132,17 @@ flowchart LR
   class arr,prowlarr,qbit,bazarr vpn
 ```
 
+**Languages.** Sonarr and Radarr give each release points for what its name says, by the rules in `RELEASE_RULES` of `configure.py`:
+
+- The normal profiles prefer the original language, and fall back to English. The profile `English dub` is the other way around. In Seerr an admin can pick it for one request, under Advanced.
+- Dubs in any other language are refused, as are French releases that only say "MULTi", and Chinese shows marked as Japanese audio.
+- For this to outrank Blu-ray over web, a profile with one resolution counts all its sources as equal, and the source only adds or takes a few points.
+- Only the name is known before a download. The apps take one without a language for the original, so a wrong one can still get through.
+- When a file has several audio languages, Jellyfin starts with the original one. Setup sets this for each Jellyfin login that has no audio preference yet.
+- Jellyfin starts with English subtitles on, whatever the audio language. Setup sets this for each login that still has Jellyfin's own subtitle settings. It goes by the language and labels in the file, so a badly labelled file can start with the wrong English track. Other languages inside a file stay in the menu. Bazarr only downloads those in `SUBTITLE_LANGUAGES`, English by default.
+- The Jellyfin plugin Subtitle Extract gets subtitles out of new files every hour. Otherwise Jellyfin does that at the first play, and has to read the whole file before any show, which takes minutes for a 4K one. A film or show played within that hour can still have the wait. Setup installs the plugin and restarts Jellyfin for it once, unless someone is watching. If it is stopped halfway through a file, Jellyfin notices and does that file again.
+- Setup keeps the rules up to date, but sets the points in a profile only once, so changes made in the app stay.
+
 Books take their own way, starting in Bindery on this computer:
 
 ```mermaid
@@ -217,7 +228,7 @@ What the VPN does not cover:
 - The backup goes to Google Drive over the normal connection.
 - Homepage only links to the apps. Your browser loads its icons from a public site (jsDelivr).
 - Tailscale uses the normal connection while remote access is on. It carries only the three apps below.
-- Jellyfin, Seerr and Calibre-Web use the normal connection, for film, show and book details, pictures and the Kobo store. None of them searches for media or downloads it: Seerr only tells Sonarr or Radarr which title is wanted, and everything after that happens in the VPN zone. Unlike in the zone, this rests on what the three apps do, not on a block. Do not add plugins to Jellyfin that search or download.
+- Jellyfin, Seerr and Calibre-Web use the normal connection, for film, show and book details, pictures and the Kobo store. None of them searches for media or downloads it: Seerr only tells Sonarr or Radarr which title is wanted, and everything after that happens in the VPN zone. Unlike in the zone, this rests on what the three apps do, not on a block. Do not add plugins to Jellyfin that search or download. The one that setup adds, Subtitle Extract, only reads files that are already there.
 - It hides the home IP address from peers and sites, but it is not complete anonymity. The VPN provider knows the home address and, usually, who pays.
 
 ## Files
@@ -248,7 +259,7 @@ CONFIG_DIR/books-ingest            new books on their way from Bindery to Calibr
 3. It starts Docker, fills in missing values in `.env`, and creates the folders and an empty book library.
 4. `docker compose up` starts the containers and waits until they are healthy.
 5. It checks that the VPN zone cannot use the normal connection.
-6. `configure.py connect` sets up the admin logins, the viewer login, and connections through each app's API.
+6. `configure.py connect` sets up the admin logins, the viewer login, the language rules for films and shows, and connections through each app's API.
 7. `state.py record` writes the setup file, and `health.py` the health cards on the start page.
 8. `host.py schedule` turns the daily check on, or off if neither updates, backups nor an end of remote access need it.
 
@@ -269,7 +280,7 @@ CONFIG_DIR/books-ingest            new books on their way from Bindery to Calibr
 2. rclone encrypts the file on this computer and uploads it under a temporary name.
 3. rclone compares what arrived with the file here. Only then does the new backup take the place of the old one, which goes to the bin of Google Drive.
 
-- **What is in it.** `.env`, `vpn.env`, `CONFIG_DIR` and `media/books`. Not films, shows and music, nor what Jellyfin makes again by itself.
+- **What is in it.** `.env`, `vpn.env`, `CONFIG_DIR` and `media/books`. Not films, shows and music, nor what Jellyfin makes again by itself, such as the subtitles it got out of files.
 - **Encryption.** rclone's `crypt`: XSalsa20-Poly1305, with a key made from `BACKUP_PASSWORD` by scrypt. Google sees the size and time, but no names or contents. A changed or damaged file does not open.
 - **The password** is in `.env`, so that the weekly backup needs nobody. It has to be kept somewhere else too: without it, the backup is worth nothing.
 - **Access.** rclone signs in with a Google client ID of your own, as its shared one stops working during 2026. It only sees files that this client ID made, so a restore needs the same one. The Google account can make a new secret for it. Whoever gets into this computer could delete the backup.

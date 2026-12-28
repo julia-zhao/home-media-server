@@ -22,7 +22,7 @@ It needs Linux, or Windows with WSL 2 and [Docker Desktop](https://docs.docker.c
    They are separate so that a break-in to one group does not open the rest.
 2. Follow the steps in `vpn.env` to add your Proton VPN key, then run `./setup.sh` again. Until you do, only Jellyfin, Seerr, Calibre-Web and the start page run. It needs a paid Proton plan. Other providers work too.
 3. Add at least one indexer in Prowlarr (Indexers > Add Indexer). Nothing can be found until you do. The other apps get it automatically.
-4. Request something in Seerr. Requests made with the viewer login wait until you approve them there as admin.
+4. Request something in Seerr. Requests made with the viewer login wait until you approve them there as admin. Films and shows come in their original language where possible. For the English dub, sign in as admin and set the quality profile to `English dub` under Advanced before you send the request. Jellyfin starts with the original audio and English subtitles; each login can change this under Settings, in Playback and Subtitles.
 
 On this computer, **http://localhost** is a start page with links to all apps. It also shows if something needs attention, such as a failed backup, checked once a day:
 

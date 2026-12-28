@@ -437,6 +437,128 @@ def setup_library_app(app, jellyfin_key):
     )
 
 
+# How a release is judged by its name: what it says, and the points for that in the
+# normal profiles and in "English dub". A total under LOWEST_SCORE is never downloaded.
+# The apps take a name without a language for the original one. "not" turns a rule around.
+SUBBED = r"\b(eng|english)[ ._-]*sub(s|bed|title[sd]?)?\b"
+DUBBED = r"\bdub(s|bed)?\b"
+# French groups use a bare "MULTi" for French audio next to another language.
+FRENCH = r"\bmulti\b(?![ ._-]*(audio|lang|sub))|\b(vostfr|subfrench)\b"
+MANY_SUBS = r"\bmulti?[ ._-]*subs?\b"
+SEVERAL = r"\b(dual|(multi?|triple)[ ._-]*audio)\b"
+# Chinese shows often come with Japanese audio, and the name only has a code for it.
+JAPANESE = r"\bjpn\b|\((ja|jp)\)"
+CHINESE = r"\b(zho|chi|chinese|mandarin)\b"
+RELEASE_RULES = (
+    ("Original audio", [("language", "Original")], 100, 0),
+    ("English audio", [("language", "English")], 0, 100),
+    # "ENG SUB" is mistaken for English audio.
+    ("Original audio with English subtitles",
+     [("title", SUBBED), ("not title", DUBBED), ("not language", "Original")], 100, -100),
+    ("Dub without a language", [("title", DUBBED), ("language", "Original")], -100, 100),
+    ("Several audio languages", [("title", SEVERAL)], 5, 50),
+    ("Dub in another language",
+     [("not language", "Original"), ("not language", "English")], -10000, -10000),
+    ("French release",
+     [("title", FRENCH), ("not title", MANY_SUBS), ("not language", "French")], -10000, -10000),
+    ("Japanese dub",
+     [("title", JAPANESE), ("not title", SEVERAL), ("not title", CHINESE),
+      ("not language", "Japanese")], -10000, -10000),
+    ("From Blu-ray", [("source", "bluray")], 10, 10),
+    ("From TV", [("source", "tele"), ("source", "tv")], -20, -20),
+)  # fmt: skip
+DUB_PROFILE = "English dub"
+LOWEST_SCORE = -100
+
+
+def release_format(name, rules, schemas):
+    """A custom format as Sonarr and Radarr want it. All rules must hold, but one source is enough."""
+    kinds = {
+        "language": "LanguageSpecification",
+        "title": "ReleaseTitleSpecification",
+        "source": "SourceSpecification",
+    }
+    specs = []
+    for rule, value in rules:
+        kind = rule.split()[-1]
+        schema = next(s for s in schemas if s["implementation"] == kinds[kind])
+        values = [value]
+        if kind != "title":
+            options = next(f for f in schema["fields"] if f["name"] == "value")["selectOptions"]
+            values = [
+                o["value"] for o in options
+                if (o["name"].lower().startswith(value) if kind == "source" else o["name"] == value)
+                and o["name"].lower() not in ("telesync", "telecine")
+            ]  # fmt: skip
+        for number in values:
+            specs.append({
+                "name": f"{rule} {value} {number}" if kind == "source" else f"{rule} {value}",
+                "implementation": kinds[kind],
+                "negate": rule.startswith("not "),
+                "required": kind != "source",
+                "fields": [{"name": "value", "value": number}],
+            })  # fmt: skip
+    return {"name": name, "includeCustomFormatWhenRenaming": False, "specifications": specs}
+
+
+def group_qualities(profile):
+    """Let the points decide between Blu-ray, web and TV, if all have the same resolution."""
+    flat = []
+    for item in profile["items"]:
+        flat += item["items"] if item.get("items") else [item]
+    allowed = [
+        q for item in profile["items"] if item["allowed"]
+        for q in (item["items"] or [item])
+    ]  # fmt: skip
+    sizes = {q["quality"]["resolution"] for q in allowed}
+    if len(allowed) < 2 or len(sizes) != 1:
+        return
+    ids = {q["quality"]["id"] for q in allowed}
+    # The other groups stay as they are.
+    rest = [i for i in profile["items"] if not i["allowed"]]
+    group = {
+        "id": 1100,
+        "name": f"{sizes.pop()}p",
+        "allowed": True,
+        "items": [{**q, "allowed": True} for q in flat if q["quality"]["id"] in ids],
+    }
+    profile["items"] = rest + [group]
+    profile["cutoff"] = group["id"]
+
+
+def setup_languages(app):
+    """Prefer the original language, and add a profile that prefers the English dub."""
+    have = {f["name"]: f["id"] for f in app.get("/customformat")}
+    schemas = app.get("/customformat/schema")
+    for name, rules, *_ in RELEASE_RULES:
+        body = release_format(name, rules, schemas)
+        if name in have:
+            app.put(f"/customformat/{have[name]}", {"id": have[name], **body})
+        else:
+            app.post("/customformat", body)
+
+    def score(profile, column):
+        points = {rule[0]: rule[column] for rule in RELEASE_RULES}
+        for item in profile["formatItems"]:
+            item["score"] = points.get(item["name"], item["score"])
+        profile["minFormatScore"] = LOWEST_SCORE
+        if "language" in profile:  # Radarr would refuse all but one language.
+            profile["language"] = {"id": -1, "name": "Any"}
+        return profile
+
+    names = {rule[0] for rule in RELEASE_RULES}
+    profiles = app.get("/qualityprofile")
+    for profile in profiles:
+        # Only once, so that later changes in the app are kept.
+        if not any(i["score"] for i in profile["formatItems"] if i["name"] in names):
+            group_qualities(profile)
+            app.put(f"/qualityprofile/{profile['id']}", score(profile, 2))
+    if not any(p["name"] == DUB_PROFILE for p in profiles):
+        base = next((p for p in profiles if p["name"] == "HD-1080p"), profiles[0])
+        dub = {k: v for k, v in base.items() if k != "id"}
+        app.post("/qualityprofile", score({**dub, "name": DUB_PROFILE}, 3))
+
+
 def setup_prowlarr():
     PROWLARR.set_login()
     for app in (SONARR, RADARR, LIDARR):
@@ -629,6 +751,45 @@ def limit_remote(jellyfin=None):
         jellyfin.post("/System/Configuration", {**settings, "RemoteClientBitrateLimit": limit})
 
 
+def add_subtitle_extract(jellyfin):
+    """Get subtitles out of new files ahead of time. Otherwise that happens at the first
+    play, and they only show once the whole file has been read: minutes for a 4K one."""
+    name = "Subtitle Extract"
+
+    def find_task():
+        return next((t for t in jellyfin.get("/ScheduledTasks") if t["Key"] == "ExtractSubtitles"), None)
+
+    def status():
+        found = [p["Status"] for p in jellyfin.get("/Plugins") if p["Name"] == name]
+        # After an update the old version is still listed, next to the new one.
+        return "Restart" if "Restart" in found else found[0] if found else None
+
+    try:
+        if not find_task():
+            if status() == "Disabled":
+                return
+            if status() != "Restart":
+                jellyfin.post(f"/Packages/Installed/{urllib.parse.quote(name)}")
+                deadline = time.monotonic() + 60
+                while status() != "Restart":
+                    if time.monotonic() > deadline:
+                        raise SetupError("it was not installed in time")
+                    time.sleep(2)
+            if any(session.get("NowPlayingItem") for session in jellyfin.get("/Sessions")):
+                print(f"  note: someone is watching. Run ./setup.sh again later to turn on {name}.")
+                return
+            subprocess.run(["docker", "compose", "restart", "jellyfin"], stderr=subprocess.DEVNULL, check=True)
+        task = retry(find_task)
+        if not task:
+            raise SetupError("Jellyfin did not load it")
+        if not task["Triggers"]:
+            # Files that were done before are skipped, so this is cheap.
+            hourly = [{"Type": "IntervalTrigger", "IntervalTicks": 36_000_000_000}]
+            jellyfin.post(f"/ScheduledTasks/{task['Id']}/Triggers", hourly)
+    except SetupError as error:
+        print(f"  warning: Jellyfin's plugin {name} is not running, so subtitles can start late: {error}")
+
+
 def setup_jellyfin():
     """Return an API key for the other apps."""
     jellyfin = jellyfin_client()
@@ -648,12 +809,23 @@ def setup_jellyfin():
 
     jellyfin_login(jellyfin)
     limit_remote(jellyfin)
+    add_subtitle_extract(jellyfin)
 
     # For watching. The admin login can delete media, so it
     # should not be typed into TVs or cross the Wi-Fi. New users are not admins.
     viewer = ENV["VIEWER_USER"]
     if not any(u["Name"].lower() == viewer.lower() for u in jellyfin.get("/Users")):
         jellyfin.post("/Users/New", {"Name": viewer, "Password": ENV["VIEWER_PASSWORD"]})
+    for user in jellyfin.get("/Users"):
+        choice = dict(user["Configuration"])
+        # Empty text instead of None means that someone chose "any language".
+        if choice.get("AudioLanguagePreference") is None:
+            # Otherwise a dub that the file marks as its default would still win.
+            choice.update(AudioLanguagePreference="OriginalLanguage", PlayDefaultAudioTrack=False)
+        if not choice.get("SubtitleLanguagePreference") and choice["SubtitleMode"] == "Default":
+            choice.update(SubtitleLanguagePreference="eng", SubtitleMode="Always")
+        if choice != user["Configuration"]:
+            jellyfin.post(f"/Users/Configuration?userId={user['Id']}", choice)
 
     used = {
         path for folder in jellyfin.get("/Library/VirtualFolders") for path in folder["Locations"]
@@ -779,6 +951,8 @@ def connect():
         run("qBittorrent", setup_qbittorrent)
         for app in (SONARR, RADARR, LIDARR):
             run(app.name, setup_library_app, app, jellyfin_key)
+        for app in (SONARR, RADARR):
+            setup_languages(app)
         run("Prowlarr", setup_prowlarr)
         run("Bazarr", setup_bazarr)
         run("Bindery", setup_bindery)

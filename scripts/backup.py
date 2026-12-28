@@ -133,7 +133,8 @@ def pack(target, env):
 
     def wanted(entry):
         # Made again by the app, and sockets cannot be packed.
-        skip = entry.name == "config/jellyfin-cache" or entry.name.startswith("config/jellyfin/log/")
+        skip = entry.name in ("config/jellyfin-cache", "config/jellyfin/data/subtitles")
+        skip = skip or entry.name.startswith("config/jellyfin/log/")
         return None if skip else entry
 
     os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))
