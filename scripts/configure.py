@@ -634,6 +634,11 @@ def setup_bazarr():
             ("settings-general-movie_default_enabled", "true"),
             ("settings-general-movie_default_profile", "1"),
         ]
+    if ENV["ADMIN_BIND"] == "127.0.0.1" and not current["general"].get("allowed_hosts"):
+        # Otherwise a website can reach it through the browser under its own name (DNS rebinding).
+        # The last one is the start page's.
+        for host in ("localhost", "127.0.0.1", "host.docker.internal"):
+            form.append(("settings-general-allowed_hosts", host))
     if not current["general"]["enabled_providers"]:
         # They need no account, and none is a torrent site.
         for provider in ("embeddedsubtitles", "yifysubtitles", "tvsubtitles"):
