@@ -119,6 +119,18 @@ def retry(action, seconds=90):
             time.sleep(3)
 
 
+def allowed_names(app):
+    """The names an app in the VPN zone is opened by, as it should refuse any other.
+
+    Otherwise a website can reach it through the browser under its own name (DNS rebinding).
+    Empty if the app is open to more than this computer, as its names are not known then.
+    """
+    if ENV["ADMIN_BIND"] != "127.0.0.1":
+        return []
+    # The start page uses the third, and the other apps the last.
+    return ["localhost", "127.0.0.1", "host.docker.internal", app.lower()]
+
+
 # --- before the containers start ---------------------------------------------
 
 
@@ -318,6 +330,8 @@ def setup_qbittorrent():
         # Prowlarr shares this network, so being local is no reason to be let in.
         "bypass_local_auth": False,
     }
+    if qbit.get("/app/preferences").get("web_ui_domain_list") in ("", "*"):
+        prefs["web_ui_domain_list"] = ";".join(allowed_names("qBittorrent")) or "*"
     qbit.post("/app/setPreferences", form={"json": json.dumps(prefs)})
     if qbit.get("/app/preferences")["current_network_interface"] != "tun0":
         raise SetupError("qBittorrent did not accept being bound to the VPN interface")
@@ -349,7 +363,24 @@ class Arr(Client):
             password=DOWNLOADS_PASSWORD,
             passwordConfirmation=DOWNLOADS_PASSWORD,
         )
+        names = allowed_names(self.name) if host.get("allowedHosts") == "" else []
+        if names:
+            host["allowedHosts"] = ",".join(names)
         self.put(f"/config/host/{host['id']}", host)
+        if names:  # It only reads these when it starts.
+            self.restart()
+
+    def restart(self):
+        def started():
+            return self.get("/system/status")["startTime"]
+
+        def check():
+            if started() == before:
+                raise SetupError(f"{self.name} did not restart")
+
+        before = started()
+        self.post("/system/restart")
+        retry(check)
 
     def upsert(self, resource, name, implementation, fields, **extra):
         """Create or update a provider. The app tests the connection as it saves."""
@@ -634,11 +665,8 @@ def setup_bazarr():
             ("settings-general-movie_default_enabled", "true"),
             ("settings-general-movie_default_profile", "1"),
         ]
-    if ENV["ADMIN_BIND"] == "127.0.0.1" and not current["general"].get("allowed_hosts"):
-        # Otherwise a website can reach it through the browser under its own name (DNS rebinding).
-        # The last one is the start page's.
-        for host in ("localhost", "127.0.0.1", "host.docker.internal"):
-            form.append(("settings-general-allowed_hosts", host))
+    if not current["general"].get("allowed_hosts"):
+        form += [("settings-general-allowed_hosts", name) for name in allowed_names("Bazarr")]
     if not current["general"]["enabled_providers"]:
         # They need no account, and none is a torrent site.
         for provider in ("embeddedsubtitles", "yifysubtitles", "tvsubtitles"):
